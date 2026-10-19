@@ -437,14 +437,27 @@ class ModuleSystemCheckController extends Controller
          * Workspace System Check remains an
          * administrative workspace function.
          */
+        /*
+         * Core-authenticated SuperAdmins are authorized
+         * independently of Workspace ownership.
+         * Role 1 is Core's canonical super_admin role.
+         */
+        $coreRoleId = session('sarionos_role_id');
+
+        $isCoreSuperAdmin =
+            $coreRoleId === 1
+            || $coreRoleId === '1';
+
+        $isWorkspaceOwner = (bool) session(
+            'sarionos_is_workspace_owner',
+            false
+        );
+
         abort_unless(
-            (bool) session(
-                'sarionos_is_workspace_owner',
-                false
-            ),
+            $isWorkspaceOwner || $isCoreSuperAdmin,
             403,
-            'Only workspace owners can access '
-                . 'the module system check.'
+            'Only workspace owners or Core SuperAdmins '
+                . 'can access the module system check.'
         );
 
         return [

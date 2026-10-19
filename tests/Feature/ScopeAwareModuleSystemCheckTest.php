@@ -8,6 +8,7 @@ use App\Models\ModuleOperation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\URL;
 use ReflectionMethod;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
@@ -121,6 +122,88 @@ class ScopeAwareModuleSystemCheckTest extends TestCase
             $operation
                 ->created_by_user_uuid
         );
+    }
+
+    public function test_workspace_superadmin_without_ownership_can_run_heartbeat(): void
+    {
+        $this->setScopeSession(
+            scope: 'workspace',
+            userUuid: '11111111-1111-4111-8111-111111111111',
+            workspaceUuid: '22222222-2222-4222-8222-222222222222',
+            workspaceOwner: false
+        );
+
+        session(['sarionos_role_id' => 1]);
+
+        app(ModuleSystemCheckController::class)->heartbeat(
+            Request::create(
+                '/admin/system-check/queue-heartbeat',
+                'POST'
+            )
+        );
+
+        $operation = ModuleOperation::query()
+            ->latest('id')
+            ->firstOrFail();
+
+        $this->assertSame('workspace', $operation->scope_type);
+        $this->assertSame(
+            '22222222-2222-4222-8222-222222222222',
+            $operation->workspace_uuid
+        );
+        Queue::assertPushed(ModuleOperationHeartbeatJob::class);
+    }
+
+    public function test_workspace_nonowner_without_superadmin_is_denied(): void
+    {
+        $this->setScopeSession(
+            scope: 'workspace',
+            userUuid: '11111111-1111-4111-8111-111111111111',
+            workspaceUuid: '22222222-2222-4222-8222-222222222222',
+            workspaceOwner: false
+        );
+
+        session(['sarionos_role_id' => 2]);
+
+        try {
+            app(ModuleSystemCheckController::class)->heartbeat(
+                Request::create(
+                    '/admin/system-check/queue-heartbeat',
+                    'POST'
+                )
+            );
+            $this->fail('Expected non-owner rejection.');
+        } catch (HttpException $e) {
+            $this->assertSame(403, $e->getStatusCode());
+        }
+
+        Queue::assertNotPushed(ModuleOperationHeartbeatJob::class);
+    }
+
+    public function test_superadmin_still_requires_workspace_context(): void
+    {
+        $this->setScopeSession(
+            scope: 'workspace',
+            userUuid: '11111111-1111-4111-8111-111111111111',
+            workspaceUuid: null,
+            workspaceOwner: false
+        );
+
+        session(['sarionos_role_id' => 1]);
+
+        try {
+            app(ModuleSystemCheckController::class)->heartbeat(
+                Request::create(
+                    '/admin/system-check/queue-heartbeat',
+                    'POST'
+                )
+            );
+            $this->fail('Expected missing Workspace rejection.');
+        } catch (HttpException $e) {
+            $this->assertSame(403, $e->getStatusCode());
+        }
+
+        Queue::assertNotPushed(ModuleOperationHeartbeatJob::class);
     }
 
     public function test_workspace_system_check_requires_workspace_owner(): void
@@ -337,6 +420,26 @@ class ScopeAwareModuleSystemCheckTest extends TestCase
 
             'sarionos_is_workspace_owner' =>
                 $workspaceOwner,
+        ]);
+
+        /*
+         * These tests call the controller directly.
+         * Install the same scoped URL default that
+         * ResolveVisibleContextFromCore installs during
+         * a normal browser request.
+         */
+        URL::defaults([
+            'contextKey' =>
+                match ($scope) {
+                    'personal' =>
+                        'myspace',
+
+                    'workspace' =>
+                        'test-workspace',
+
+                    default =>
+                        'system',
+                },
         ]);
     }
 
