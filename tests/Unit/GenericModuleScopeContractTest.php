@@ -66,12 +66,22 @@ class GenericModuleScopeContractTest extends TestCase
         );
 
         self::assertStringContainsString(
-            'Core is the sole authority',
+            'sarionos_runtime_context_key',
             $load
         );
 
         self::assertStringContainsString(
-            'Core returned an invalid module scope.',
+            'sarionos_runtime_scope',
+            $load
+        );
+
+        self::assertStringContainsString(
+            "'context_key'",
+            $load
+        );
+
+        self::assertStringContainsString(
+            'Core returned a different application runtime context.',
             $load
         );
 

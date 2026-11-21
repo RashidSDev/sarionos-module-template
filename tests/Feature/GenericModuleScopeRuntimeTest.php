@@ -25,11 +25,12 @@ class GenericModuleScopeRuntimeTest extends TestCase
 
         Route::middleware([
             'web',
+            'resolve.visible.context',
             'sync.workspace.from.core',
             'load.workspace.context',
             'ensure.module.enabled',
         ])->get(
-            '/__test/module-scope',
+            '/{contextKey}/__test/module-scope',
             fn () => response()->json([
                 'scope' =>
                     session(
@@ -67,7 +68,7 @@ class GenericModuleScopeRuntimeTest extends TestCase
                     '11111111-1111-4111-8111-111111111111',
             ])
             ->get(
-                '/__test/module-scope'
+                '/myspace/__test/module-scope'
             );
 
         $response
@@ -98,7 +99,7 @@ class GenericModuleScopeRuntimeTest extends TestCase
         );
     }
 
-    public function test_system_module_works_without_workspace(): void
+    public function test_system_runtime_is_rejected_by_visible_context_contract(): void
     {
         $this->fakeCore(
             scope: 'system',
@@ -115,21 +116,10 @@ class GenericModuleScopeRuntimeTest extends TestCase
                     '11111111-1111-4111-8111-111111111111',
             ])
             ->get(
-                '/__test/module-scope'
+                '/system/__test/module-scope'
             );
 
-        $response
-            ->assertOk()
-            ->assertJson([
-                'scope' =>
-                    'system',
-
-                'workspace_uuid' =>
-                    null,
-
-                'workspace_modules' =>
-                    [],
-            ]);
+        $response->assertForbidden();
     }
 
     public function test_workspace_module_receives_workspace_supplemental_context(): void
@@ -163,7 +153,7 @@ class GenericModuleScopeRuntimeTest extends TestCase
                     '11111111-1111-4111-8111-111111111111',
             ])
             ->get(
-                '/__test/module-scope'
+                '/test-workspace/__test/module-scope'
             );
 
         $response
@@ -216,10 +206,10 @@ class GenericModuleScopeRuntimeTest extends TestCase
                     '11111111-1111-4111-8111-111111111111',
             ])
             ->get(
-                '/__test/module-scope'
+                '/invalid-context/__test/module-scope'
             );
 
-        $response->assertStatus(500);
+        $response->assertForbidden();
     }
 
     private function fakeCore(
@@ -248,6 +238,15 @@ class GenericModuleScopeRuntimeTest extends TestCase
                         'version' =>
                             'scope-'
                             . $scope,
+
+                        'runtime_scope' =>
+                            $scope,
+
+                        'workspace_uuid' =>
+                            $workspaceUuid,
+
+                        'entitled' =>
+                            true,
                     ],
                     200
                 ),
@@ -325,6 +324,18 @@ class GenericModuleScopeRuntimeTest extends TestCase
 
                         'workspace_modules' =>
                             $workspaceModules,
+
+                        'runtime_scope' =>
+                            $scope,
+
+                        'workspace_uuid' =>
+                            $workspaceUuid,
+
+                        'entitled' =>
+                            true,
+
+                        'navigation_authoritative' =>
+                            true,
                     ],
                     200
                 ),

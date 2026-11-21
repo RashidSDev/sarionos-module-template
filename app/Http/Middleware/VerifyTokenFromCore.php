@@ -58,7 +58,10 @@ class VerifyTokenFromCore
                 return redirect('/logout');
             }
 
-            return $next($request);
+            if ($alive !== true) {
+                return response()->json(["message" => "Core identity service unavailable."], 503);
+            }
+            return \Sarionos\Ui\Support\CoreApplicationAccessGate::denyFromSession($request) ?? $next($request);
         }
 
         if (is_array($payload)) {
@@ -75,7 +78,10 @@ class VerifyTokenFromCore
             $this->startSessionFromCookiePayload($payload);
             $this->syncWorkspaceContextFromCookie($workspaceContext);
 
-            return $next($request);
+            if ($alive !== true) {
+                return response()->json(["message" => "Core identity service unavailable."], 503);
+            }
+            return \Sarionos\Ui\Support\CoreApplicationAccessGate::denyFromSession($request) ?? $next($request);
         }
 
         $core = rtrim(env('SARIONOS_CORE_URL'), '/');
@@ -283,7 +289,7 @@ class VerifyTokenFromCore
 
     private function coreTokenIsAlive(string $token): bool|null
     {
-        $cacheForSeconds = 60;
+        $cacheForSeconds = 0;
 
         $lastCheck = session('sarionos_core_alive_checked_at');
         $lastOk    = session('sarionos_core_alive_last_ok');
@@ -370,6 +376,7 @@ class VerifyTokenFromCore
             'sarionos_core_alive_last_ok' => true,
         ]);
 
+        \Sarionos\Ui\Support\CoreApplicationAccessGate::storeFromCore($res->json());
         return true;
     }
 }

@@ -48,6 +48,52 @@ class LoadWorkspaceContextFromCore
             )
         );
 
+        /*
+         * ResolveVisibleContextFromCore already validated the
+         * visible URL context against Core.
+         *
+         * This loader must consume that authorized runtime
+         * instead of falling back to the module primary scope.
+         */
+        $contextKey =
+            strtolower(
+                trim(
+                    (string) session(
+                        'sarionos_runtime_context_key',
+                        ''
+                    )
+                )
+            );
+
+        $runtimeScope =
+            strtolower(
+                trim(
+                    (string) session(
+                        'sarionos_runtime_scope',
+                        ''
+                    )
+                )
+            );
+
+        abort_if(
+            $contextKey === '',
+            403,
+            'Visible application context is missing.'
+        );
+
+        abort_unless(
+            in_array(
+                $runtimeScope,
+                [
+                    'personal',
+                    'workspace',
+                ],
+                true
+            ),
+            403,
+            'Visible application runtime scope is missing.'
+        );
+
         $hasCachedContext =
             session()->has(
                 'sarionos_modules'
@@ -66,6 +112,9 @@ class LoadWorkspaceContextFromCore
             )
             && session()->has(
                 'sarionos_navigation_items'
+            )
+            && session()->has(
+                'sarionos_navigation_authoritative'
             )
             && session()->has(
                 'sarionos_allowed_access_keys'
@@ -87,6 +136,9 @@ class LoadWorkspaceContextFromCore
                     [
                         'app_key' =>
                             $moduleKey,
+
+                        'context_key' =>
+                            $contextKey,
                     ]
                 );
 
@@ -127,6 +179,58 @@ class LoadWorkspaceContextFromCore
                     ''
                 );
 
+        $authorizedRuntimeScope =
+            strtolower(
+                trim(
+                    (string) $contextVersionResponse
+                        ->json(
+                            'runtime_scope',
+                            ''
+                        )
+                )
+            );
+
+        $authorizedWorkspaceUuid =
+            strtolower(
+                trim(
+                    (string) $contextVersionResponse
+                        ->json(
+                            'workspace_uuid',
+                            ''
+                        )
+                )
+            );
+
+        $contextEntitled =
+            $contextVersionResponse
+                ->json(
+                    'entitled'
+                ) === true;
+
+        abort_unless(
+            $contextEntitled
+            && $authorizedRuntimeScope
+                === $runtimeScope,
+            403,
+            'Core returned a different application runtime context.'
+        );
+
+        if ($runtimeScope === 'personal') {
+            abort_unless(
+                $authorizedWorkspaceUuid === '',
+                403,
+                'Personal context must not carry a Workspace.'
+            );
+        }
+
+        if ($runtimeScope === 'workspace') {
+            abort_unless(
+                $authorizedWorkspaceUuid !== '',
+                403,
+                'Workspace context is missing.'
+            );
+        }
+
         if (
             $hasCachedContext
             && session(
@@ -135,22 +239,14 @@ class LoadWorkspaceContextFromCore
             && ! $forceRefresh
         ) {
             /*
-             * Cached scope was originally resolved by
-             * Core, so Personal/System still shed any
-             * workspace context restored by a global
-             * workspace cookie.
+             * Cached Personal scope still sheds any
+             * Workspace context restored by a global
+             * Workspace cookie.
              */
             if (
-                in_array(
-                    session(
-                        'sarionos_module_scope'
-                    ),
-                    [
-                        'personal',
-                        'system',
-                    ],
-                    true
-                )
+                session(
+                    'sarionos_module_scope'
+                ) === 'personal'
             ) {
                 session()->forget([
                     'sarionos_active_workspace_uuid',
@@ -164,8 +260,9 @@ class LoadWorkspaceContextFromCore
         }
 
         /*
-         * Canonical entitlement catalogue across all
-         * three module scopes.
+         * Canonical module entitlement catalogue from Core.
+         * Runtime scope remains the visible Personal or
+         * Workspace context authorized above.
          */
         $modulesResponse =
             Http::withToken($token)
@@ -225,40 +322,17 @@ class LoadWorkspaceContextFromCore
         );
 
         /*
-         * Core is the sole authority for the module's
-         * effective scope.
+         * Runtime scope belongs to the visible Core-authorized
+         * context. The catalogue primary scope is administrative
+         * metadata and must not override a dual-scope runtime.
          */
         $effectiveScope =
-            (string) (
-                $currentModule[
-                    'scope_type'
-                ]
-                ?? ''
-            );
-
-        abort_unless(
-            in_array(
-                $effectiveScope,
-                [
-                    'workspace',
-                    'personal',
-                    'system',
-                ],
-                true
-            ),
-            500,
-            'Core returned an invalid module scope.'
-        );
+            $authorizedRuntimeScope;
 
         $workspaceUuid =
             $effectiveScope
                 === 'workspace'
-                    ? (
-                        $modulesJson[
-                            'workspace_uuid'
-                        ]
-                        ?? null
-                    )
+                    ? $authorizedWorkspaceUuid
                     : null;
 
         /*
@@ -400,6 +474,9 @@ class LoadWorkspaceContextFromCore
                     [
                         'app_key' =>
                             $moduleKey,
+
+                        'context_key' =>
+                            $contextKey,
                     ]
                 );
 
@@ -426,6 +503,65 @@ class LoadWorkspaceContextFromCore
 
         $navigationJson =
             $navigationResponse->json();
+
+        $navigationRuntimeScope =
+            strtolower(
+                trim(
+                    (string) (
+                        $navigationJson[
+                            'runtime_scope'
+                        ]
+                        ?? ''
+                    )
+                )
+            );
+
+        $navigationWorkspaceUuid =
+            strtolower(
+                trim(
+                    (string) (
+                        $navigationJson[
+                            'workspace_uuid'
+                        ]
+                        ?? ''
+                    )
+                )
+            );
+
+        $navigationEntitled =
+            (
+                $navigationJson[
+                    'entitled'
+                ]
+                ?? false
+            ) === true;
+
+        abort_unless(
+            $navigationEntitled
+            && $navigationRuntimeScope
+                === $effectiveScope,
+            403,
+            'Core returned navigation for a different runtime context.'
+        );
+
+        if ($effectiveScope === 'personal') {
+            abort_unless(
+                $navigationWorkspaceUuid === '',
+                403,
+                'Personal navigation must not carry a Workspace.'
+            );
+        }
+
+        if ($effectiveScope === 'workspace') {
+            abort_unless(
+                $navigationWorkspaceUuid
+                    === strtolower(
+                        (string) $workspaceUuid
+                    ),
+                403,
+                'Workspace navigation context does not match the visible Workspace.'
+            );
+        }
 
         $navigationItems =
             $navigationJson[
@@ -496,6 +632,14 @@ class LoadWorkspaceContextFromCore
             'sarionos_navigation_items' =>
                 $navigationItems,
 
+            'sarionos_navigation_authoritative' =>
+                (bool) (
+                    $navigationJson[
+                        'navigation_authoritative'
+                    ]
+                    ?? false
+                ),
+
             'sarionos_allowed_access_keys' =>
                 $allowedAccessKeys,
 
@@ -513,6 +657,12 @@ class LoadWorkspaceContextFromCore
                             ?: ''
                         )
                         : '',
+
+            'sarionos_context_runtime_scope' =>
+                $effectiveScope,
+
+            'sarionos_context_entitled' =>
+                true,
         ]);
 
         Log::info(

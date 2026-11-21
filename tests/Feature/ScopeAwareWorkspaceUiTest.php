@@ -2,11 +2,21 @@
 
 namespace Tests\Feature;
 
+use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class ScopeAwareWorkspaceUiTest extends TestCase
 {
+    private const USER_UUID =
+        '11111111-1111-4111-8111-111111111111';
+
+    private const WORKSPACE_A_UUID =
+        '22222222-2222-4222-8222-222222222222';
+
+    private const WORKSPACE_B_UUID =
+        '33333333-3333-4333-8333-333333333333';
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -29,368 +39,784 @@ class ScopeAwareWorkspaceUiTest extends TestCase
         ]);
     }
 
-    public function test_personal_module_cannot_switch_workspace(): void
+    public function test_personal_runtime_can_change_remembered_workspace_without_changing_visible_context(): void
     {
         $this->fakeCore(
-            scope: 'personal',
-            workspaceUuid: null
+            currentScope: 'personal',
+            currentWorkspaceUuid: null,
+            switchToWorkspaceUuid:
+                self::WORKSPACE_B_UUID
         );
 
-        $response = $this
-            ->authenticatedSession()
-            ->post(
-                '/workspace/switch',
+        $response =
+            $this->authenticatedSession([
+                'sarionos_runtime_scope' =>
+                    'personal',
+
+                'sarionos_runtime_context_key' =>
+                    'myspace',
+
+                'sarionos_runtime_workspace_uuid' =>
+                    null,
+
+                'sarionos_context_runtime_scope' =>
+                    'personal',
+
+                'sarionos_context_workspace_uuid' =>
+                    null,
+
+                'sarionos_user_workspaces' =>
+                    $this->workspaceCatalogue(),
+            ])->post(
+                '/myspace/workspace/switch',
                 [
                     'workspace_uuid' =>
-                        '22222222-2222-4222-8222-222222222222',
-                ]
-            );
-
-        $response->assertNotFound();
-
-        Http::assertNotSent(
-            fn ($request): bool =>
-                $request->method() === 'POST'
-                && $request->url()
-                    === 'https://core.example.test/api/me/workspace'
-        );
-    }
-
-    public function test_system_module_cannot_switch_workspace(): void
-    {
-        $this->fakeCore(
-            scope: 'system',
-            workspaceUuid: null
-        );
-
-        $response = $this
-            ->authenticatedSession()
-            ->post(
-                '/workspace/switch',
-                [
-                    'workspace_uuid' =>
-                        '22222222-2222-4222-8222-222222222222',
-                ]
-            );
-
-        $response->assertNotFound();
-
-        Http::assertNotSent(
-            fn ($request): bool =>
-                $request->method() === 'POST'
-                && $request->url()
-                    === 'https://core.example.test/api/me/workspace'
-        );
-    }
-
-    public function test_workspace_module_can_switch_workspace(): void
-    {
-        $currentWorkspaceUuid =
-            '22222222-2222-4222-8222-222222222222';
-
-        $newWorkspaceUuid =
-            '33333333-3333-4333-8333-333333333333';
-
-        $this->fakeCore(
-            scope: 'workspace',
-            workspaceUuid: $currentWorkspaceUuid,
-            switchToWorkspaceUuid: $newWorkspaceUuid
-        );
-
-        $response = $this
-            ->authenticatedSession()
-            ->post(
-                '/workspace/switch',
-                [
-                    'workspace_uuid' =>
-                        $newWorkspaceUuid,
+                        self::WORKSPACE_B_UUID,
                 ]
             );
 
         $response->assertRedirect(
-            'https://core.example.test/login?redirect='
-            . urlencode(
-                'https://template.example.test'
-                . '/auth/callback?reason=workspace_switched'
-            )
+            '/myspace/dashboard'
+        );
+
+        $response->assertSessionHas(
+            'sarionos_runtime_scope',
+            'personal'
+        );
+
+        $response->assertSessionHas(
+            'sarionos_runtime_context_key',
+            'myspace'
+        );
+
+        $response->assertSessionHas(
+            'sarionos_remembered_workspace_uuid',
+            self::WORKSPACE_B_UUID
+        );
+
+        $response->assertSessionHas(
+            'sarionos_remembered_workspace_slug',
+            'workspace-b'
+        );
+
+        $response->assertSessionMissing(
+            'sarionos_active_workspace_uuid'
         );
 
         Http::assertSent(
-            fn ($request): bool =>
+            fn (HttpRequest $request): bool =>
                 $request->method() === 'POST'
                 && $request->url()
                     === 'https://core.example.test/api/me/workspace'
                 && $request[
                     'workspace_uuid'
-                ] === $newWorkspaceUuid
+                ] === self::WORKSPACE_B_UUID
         );
 
-        $response->assertSessionHas(
-            'sarionos_active_workspace_uuid',
-            $newWorkspaceUuid
+        /*
+         * Personal runtime changes only remembered account
+         * selection. It must not ask Core to authorize the
+         * selected Workspace as this module's visible runtime.
+         */
+        Http::assertNotSent(
+            fn (HttpRequest $request): bool =>
+                $request->method() === 'GET'
+                && str_starts_with(
+                    $request->url(),
+                    'https://core.example.test/api/context/version'
+                )
+                && $request[
+                    'context_key'
+                ] === 'workspace-b'
         );
     }
 
-    public function test_personal_dashboard_does_not_render_workspace_controls(): void
+    public function test_system_visible_runtime_cannot_switch_workspace(): void
     {
         $this->fakeCore(
-            scope: 'personal',
-            workspaceUuid: null
+            currentScope: 'system',
+            currentWorkspaceUuid: null
         );
 
-        $response = $this
-            ->authenticatedSession()
-            ->get('/dashboard');
+        $response =
+            $this->authenticatedSession([
+                'sarionos_user_workspaces' =>
+                    $this->workspaceCatalogue(),
+            ])->post(
+                '/system/workspace/switch',
+                [
+                    'workspace_uuid' =>
+                        self::WORKSPACE_B_UUID,
+                ]
+            );
+
+        $response->assertForbidden();
+
+        Http::assertNotSent(
+            fn (HttpRequest $request): bool =>
+                $request->method() === 'POST'
+                && $request->url()
+                    === 'https://core.example.test/api/me/workspace'
+        );
+    }
+
+    public function test_workspace_runtime_switch_revalidates_destination_and_moves_to_same_module_page(): void
+    {
+        $this->fakeCore(
+            currentScope: 'workspace',
+            currentWorkspaceUuid:
+                self::WORKSPACE_A_UUID,
+            switchToWorkspaceUuid:
+                self::WORKSPACE_B_UUID
+        );
+
+        $response =
+            $this->authenticatedSession([
+                'sarionos_runtime_scope' =>
+                    'workspace',
+
+                'sarionos_runtime_context_key' =>
+                    'workspace-a',
+
+                'sarionos_runtime_workspace_uuid' =>
+                    self::WORKSPACE_A_UUID,
+
+                'sarionos_context_runtime_scope' =>
+                    'workspace',
+
+                'sarionos_context_workspace_uuid' =>
+                    self::WORKSPACE_A_UUID,
+
+                'sarionos_active_workspace_uuid' =>
+                    self::WORKSPACE_A_UUID,
+
+                'sarionos_user_workspaces' =>
+                    $this->workspaceCatalogue(),
+            ])->post(
+                '/workspace-a/workspace/switch',
+                [
+                    'workspace_uuid' =>
+                        self::WORKSPACE_B_UUID,
+                ]
+            );
+
+        $response->assertRedirect(
+            '/workspace-b/dashboard'
+        );
+
+        /*
+         * The current request is still workspace-a.
+         * Only the remembered account selection changes here.
+         * The redirect enters workspace-b and its resolver will
+         * establish workspace-b as the next visible runtime.
+         */
+        $response->assertSessionHas(
+            'sarionos_active_workspace_uuid',
+            self::WORKSPACE_A_UUID
+        );
+
+        $response->assertSessionHas(
+            'sarionos_runtime_context_key',
+            'workspace-a'
+        );
+
+        $response->assertSessionHas(
+            'sarionos_remembered_workspace_uuid',
+            self::WORKSPACE_B_UUID
+        );
+
+        $response->assertSessionHas(
+            'sarionos_remembered_workspace_name',
+            'Workspace B'
+        );
+
+        $response->assertSessionHas(
+            'sarionos_remembered_workspace_slug',
+            'workspace-b'
+        );
+
+        Http::assertSent(
+            fn (HttpRequest $request): bool =>
+                $request->method() === 'GET'
+                && str_starts_with(
+                    $request->url(),
+                    'https://core.example.test/api/context/version'
+                )
+                && $request[
+                    'context_key'
+                ] === 'workspace-b'
+        );
+
+        Http::assertSent(
+            fn (HttpRequest $request): bool =>
+                $request->method() === 'POST'
+                && $request->url()
+                    === 'https://core.example.test/api/me/workspace'
+                && $request[
+                    'workspace_uuid'
+                ] === self::WORKSPACE_B_UUID
+        );
+    }
+
+    public function test_workspace_runtime_rejects_destination_where_module_is_not_entitled(): void
+    {
+        $this->fakeCore(
+            currentScope: 'workspace',
+            currentWorkspaceUuid:
+                self::WORKSPACE_A_UUID,
+            switchToWorkspaceUuid:
+                self::WORKSPACE_B_UUID,
+            destinationEntitled: false
+        );
+
+        $response =
+            $this->authenticatedSession([
+                'sarionos_runtime_scope' =>
+                    'workspace',
+
+                'sarionos_runtime_context_key' =>
+                    'workspace-a',
+
+                'sarionos_runtime_workspace_uuid' =>
+                    self::WORKSPACE_A_UUID,
+
+                'sarionos_context_runtime_scope' =>
+                    'workspace',
+
+                'sarionos_context_workspace_uuid' =>
+                    self::WORKSPACE_A_UUID,
+
+                'sarionos_active_workspace_uuid' =>
+                    self::WORKSPACE_A_UUID,
+
+                'sarionos_user_workspaces' =>
+                    $this->workspaceCatalogue(),
+            ])->post(
+                '/workspace-a/workspace/switch',
+                [
+                    'workspace_uuid' =>
+                        self::WORKSPACE_B_UUID,
+                ]
+            );
+
+        $response->assertRedirect(
+            '/workspace-a/dashboard'
+        );
+
+        $response->assertSessionHasErrors(
+            'workspace_uuid'
+        );
+
+        Http::assertNotSent(
+            fn (HttpRequest $request): bool =>
+                $request->method() === 'POST'
+                && $request->url()
+                    === 'https://core.example.test/api/me/workspace'
+        );
+    }
+
+    public function test_personal_dashboard_does_not_render_workspace_runtime_controls(): void
+    {
+        $this->fakeCore(
+            currentScope: 'personal',
+            currentWorkspaceUuid: null
+        );
+
+        $response =
+            $this->authenticatedSession()
+                ->get(
+                    '/myspace/dashboard'
+                );
 
         $response
             ->assertOk()
             ->assertSee('Personal')
-            ->assertSee('No active workspace is required.')
-            ->assertDontSee('Switch workspace')
+            ->assertSee(
+                'No active workspace is required.'
+            )
             ->assertDontSee('Workspace Users');
     }
 
-    public function test_system_dashboard_does_not_render_workspace_controls(): void
+    public function test_system_dashboard_is_rejected_by_visible_context_contract(): void
     {
         $this->fakeCore(
-            scope: 'system',
-            workspaceUuid: null
+            currentScope: 'system',
+            currentWorkspaceUuid: null
         );
 
-        $response = $this
-            ->authenticatedSession()
-            ->get('/dashboard');
+        $response =
+            $this->authenticatedSession()
+                ->get(
+                    '/system/dashboard'
+                );
 
-        $response
-            ->assertOk()
-            ->assertSee('System')
-            ->assertDontSee('Switch workspace')
-            ->assertDontSee('Workspace Users');
+        $response->assertForbidden();
     }
 
-    public function test_workspace_dashboard_renders_workspace_context(): void
+    public function test_workspace_dashboard_renders_authorized_workspace_context(): void
     {
-        $workspaceUuid =
-            '22222222-2222-4222-8222-222222222222';
-
         $this->fakeCore(
-            scope: 'workspace',
-            workspaceUuid: $workspaceUuid
+            currentScope: 'workspace',
+            currentWorkspaceUuid:
+                self::WORKSPACE_A_UUID
         );
 
-        $response = $this
-            ->authenticatedSession()
-            ->get('/dashboard');
+        $response =
+            $this->authenticatedSession()
+                ->get(
+                    '/workspace-a/dashboard'
+                );
 
         $response
             ->assertOk()
             ->assertSee('Workspace Context')
             ->assertSee('Workspace Users')
-            ->assertSee($workspaceUuid);
+            ->assertSee(
+                self::WORKSPACE_A_UUID
+            );
     }
 
-    public function test_callback_source_does_not_seed_workspace_before_core_scope_resolution(): void
+    public function test_callback_revalidates_trusted_launch_before_establishing_runtime_context(): void
     {
-        $source = file_get_contents(
-            dirname(__DIR__, 2)
-            . '/app/Http/Controllers/Auth/'
-            . 'CallbackController.php'
-        );
+        $source =
+            file_get_contents(
+                dirname(__DIR__, 2)
+                . '/app/Http/Controllers/Auth/'
+                . 'CallbackController.php'
+            );
 
         $this->assertIsString(
             $source
         );
 
         $this->assertStringContainsString(
+            'public function registeredEntry(',
+            $source
+        );
+
+        $this->assertStringContainsString(
+            'resolveScopedLaunch(',
+            $source
+        );
+
+        $this->assertStringContainsString(
+            '/api/context/version',
+            $source
+        );
+
+        $this->assertStringContainsString(
+            'MODULE CALLBACK → Core scoped-runtime revalidation failed',
+            $source
+        );
+
+        $this->assertStringContainsString(
+            'sarionos_runtime_context_key',
+            $source
+        );
+
+        $this->assertStringContainsString(
+            "'sarionos_active_workspace_uuid' =>",
+            $source
+        );
+
+        $this->assertStringNotContainsString(
             'The callback establishes authentication only.',
             $source
         );
+    }
 
-        $this->assertStringNotContainsString(
-            "\$activeWorkspaceUuid =",
-            $source
-        );
+    private function authenticatedSession(
+        array $extra = []
+    ): static {
+        return $this->withSession(
+            array_merge(
+                [
+                    'sarionos_logged_in' =>
+                        true,
 
-        $this->assertStringNotContainsString(
-            "'sarionos_active_workspace_uuid' => \$activeWorkspaceUuid",
-            $source
+                    'sarionos_token' =>
+                        'test-token',
+
+                    'sarionos_user_uuid' =>
+                        self::USER_UUID,
+
+                    'sarionos_user_name' =>
+                        'Test User',
+
+                    'sarionos_role_id' =>
+                        1,
+                ],
+                $extra
+            )
         );
     }
 
-    private function authenticatedSession(): static
+    private function workspaceCatalogue(): array
     {
-        return $this->withSession([
-            'sarionos_logged_in' =>
-                true,
+        return [
+            [
+                'uuid' =>
+                    self::WORKSPACE_A_UUID,
 
-            'sarionos_token' =>
-                'test-token',
+                'name' =>
+                    'Workspace A',
 
-            'sarionos_user_uuid' =>
-                '11111111-1111-4111-8111-111111111111',
+                'slug' =>
+                    'workspace-a',
 
-            'sarionos_user_name' =>
-                'Test User',
+                'is_owner' =>
+                    true,
+            ],
+            [
+                'uuid' =>
+                    self::WORKSPACE_B_UUID,
 
-            'sarionos_role_id' =>
-                1,
-        ]);
+                'name' =>
+                    'Workspace B',
+
+                'slug' =>
+                    'workspace-b',
+
+                'is_owner' =>
+                    false,
+            ],
+        ];
     }
 
     private function fakeCore(
-        string $scope,
-        ?string $workspaceUuid,
-        ?string $switchToWorkspaceUuid = null
+        string $currentScope,
+        ?string $currentWorkspaceUuid,
+        ?string $switchToWorkspaceUuid = null,
+        bool $destinationEntitled = true
     ): void {
-        $workspaceList =
-            $scope === 'workspace'
-                ? [
-                    [
-                        'uuid' =>
-                            $workspaceUuid,
+        $switchToWorkspaceUuid ??=
+            self::WORKSPACE_B_UUID;
 
-                        'name' =>
-                            'Workspace A',
+        Http::fake(
+            function (
+                HttpRequest $request
+            ) use (
+                $currentScope,
+                $currentWorkspaceUuid,
+                $switchToWorkspaceUuid,
+                $destinationEntitled
+            ) {
+                $url =
+                    $request->url();
 
-                        'is_owner' =>
-                            true,
-                    ],
+                if (
+                    str_ends_with(
+                        $url,
+                        '/api/sso/validate'
+                    )
+                ) {
+                    return Http::response(
+                        [
+                            'access_allowed' => true,
+                            'user_uuid' => self::USER_UUID,
+                            'user_name' => 'Test User',
+                            'role_id' => 1,
+                            'expires_at' => now()->addHour()->toIso8601String(),
+                            'valid' =>
+                                true,
+                        ],
+                        200
+                    );
+                }
 
-                    [
-                        'uuid' =>
-                            '33333333-3333-4333-8333-333333333333',
+                if (
+                    str_starts_with(
+                        $url,
+                        'https://core.example.test/api/context/version'
+                    )
+                ) {
+                    $contextKey =
+                        strtolower(
+                            trim(
+                                (string) (
+                                    $request[
+                                        'context_key'
+                                    ]
+                                    ?? ''
+                                )
+                            )
+                        );
 
-                        'name' =>
-                            'Workspace B',
-
-                        'is_owner' =>
-                            false,
-                    ],
-                ]
-                : [];
-
-        Http::fake([
-            '*/api/sso/validate' =>
-                Http::response(
-                    [
-                        'valid' =>
-                            true,
-                    ],
-                    200
-                ),
-
-            'https://core.example.test/api/context/version*' =>
-                Http::response(
-                    [
-                        'version' =>
-                            'scope-ui-'
-                            . $scope,
-                    ],
-                    200
-                ),
-
-            'https://core.example.test/api/me/modules' =>
-                Http::response(
-                    [
-                        'workspace_uuid' =>
-                            $workspaceUuid,
-
-                        'modules' => [
+                    if (
+                        $contextKey
+                        === 'myspace'
+                    ) {
+                        return Http::response(
                             [
-                                'uuid' =>
-                                    '44444444-4444-4444-8444-444444444444',
+                                'version' =>
+                                    'personal-context',
 
-                                'key' =>
+                                'app_key' =>
                                     'template',
 
-                                'name' =>
-                                    'Template',
+                                'runtime_scope' =>
+                                    'personal',
 
-                                'url' =>
-                                    'https://template.example.test',
-
-                                'scope_type' =>
-                                    $scope,
-
-                                'personal_availability' =>
-                                    $scope === 'personal'
-                                        ? 'all_users'
-                                        : null,
-
-                                'presentation' =>
+                                'workspace_uuid' =>
                                     null,
+
+                                'entitled' =>
+                                    true,
+                            ],
+                            200
+                        );
+                    }
+
+                    if (
+                        $contextKey
+                        === 'system'
+                    ) {
+                        return Http::response(
+                            [
+                                'version' =>
+                                    'system-context',
+
+                                'app_key' =>
+                                    'template',
+
+                                'runtime_scope' =>
+                                    'system',
+
+                                'workspace_uuid' =>
+                                    null,
+
+                                'entitled' =>
+                                    true,
+                            ],
+                            200
+                        );
+                    }
+
+                    if (
+                        $contextKey
+                        === 'workspace-a'
+                    ) {
+                        return Http::response(
+                            [
+                                'version' =>
+                                    'workspace-a-context',
+
+                                'app_key' =>
+                                    'template',
+
+                                'runtime_scope' =>
+                                    'workspace',
+
+                                'workspace_uuid' =>
+                                    self::WORKSPACE_A_UUID,
+
+                                'entitled' =>
+                                    true,
+                            ],
+                            200
+                        );
+                    }
+
+                    if (
+                        $contextKey
+                        === 'workspace-b'
+                    ) {
+                        return Http::response(
+                            [
+                                'version' =>
+                                    'workspace-b-context',
+
+                                'app_key' =>
+                                    'template',
+
+                                'runtime_scope' =>
+                                    'workspace',
+
+                                'workspace_uuid' =>
+                                    $switchToWorkspaceUuid,
+
+                                'entitled' =>
+                                    $destinationEntitled,
+                            ],
+                            200
+                        );
+                    }
+
+                    return Http::response(
+                        [
+                            'version' =>
+                                'fallback-context',
+
+                            'app_key' =>
+                                'template',
+
+                            'runtime_scope' =>
+                                $currentScope,
+
+                            'workspace_uuid' =>
+                                $currentWorkspaceUuid,
+
+                            'entitled' =>
+                                true,
+                        ],
+                        200
+                    );
+                }
+
+                if (
+                    $url
+                    === 'https://core.example.test/api/me/modules'
+                ) {
+                    return Http::response(
+                        [
+                            'workspace_uuid' =>
+                                $currentWorkspaceUuid,
+
+                            'modules' => [
+                                [
+                                    'uuid' =>
+                                        '44444444-4444-4444-8444-444444444444',
+
+                                    'key' =>
+                                        'template',
+
+                                    'name' =>
+                                        'Template',
+
+                                    'url' =>
+                                        'https://template.example.test',
+
+                                    'scope_type' =>
+                                        $currentScope,
+
+                                    'personal_availability' =>
+                                        $currentScope
+                                        === 'personal'
+                                            ? 'all_users'
+                                            : null,
+
+                                    'presentation' =>
+                                        null,
+                                ],
                             ],
                         ],
-                    ],
-                    200
-                ),
+                        200
+                    );
+                }
 
-            'https://core.example.test/api/me/workspaces' =>
-                Http::response(
-                    [
-                        'workspaces' =>
-                            $workspaceList,
-                    ],
-                    200
-                ),
-
-            'https://core.example.test/api/workspaces/*/users' =>
-                Http::response(
-                    [
+                if (
+                    $url
+                    === 'https://core.example.test/api/me/workspaces'
+                ) {
+                    return Http::response(
                         [
-                            'uuid' =>
-                                '55555555-5555-4555-8555-555555555555',
-
-                            'name' =>
-                                'Workspace User',
+                            'workspaces' =>
+                                $this->workspaceCatalogue(),
                         ],
-                    ],
-                    200
-                ),
+                        200
+                    );
+                }
 
-            'https://core.example.test/api/navigation/sidebar*' =>
-                Http::response(
-                    [
-                        'navigation' =>
-                            [],
+                if (
+                    str_starts_with(
+                        $url,
+                        'https://core.example.test/api/workspaces/'
+                    )
+                    && str_ends_with(
+                        $url,
+                        '/users'
+                    )
+                ) {
+                    return Http::response(
+                        [
+                            [
+                                'uuid' =>
+                                    '55555555-5555-4555-8555-555555555555',
 
-                        'allowed_access_keys' =>
-                            [],
+                                'name' =>
+                                    'Workspace User',
+                            ],
+                        ],
+                        200
+                    );
+                }
 
-                        'access_route_rules' =>
-                            [],
+                if (
+                    str_starts_with(
+                        $url,
+                        'https://core.example.test/api/navigation/sidebar'
+                    )
+                ) {
+                    return Http::response(
+                        [
+                            'navigation' =>
+                                [],
 
-                        'workspace_modules' =>
-                            $scope === 'workspace'
-                                ? [
-                                    [
-                                        'uuid' =>
-                                            '44444444-4444-4444-8444-444444444444',
+                            'allowed_access_keys' =>
+                                [],
 
-                                        'key' =>
-                                            'template',
+                            'access_route_rules' =>
+                                [],
 
-                                        'name' =>
-                                            'Template',
-                                    ],
-                                ]
-                                : [],
-                    ],
-                    200
-                ),
+                            'workspace_modules' =>
+                                $currentScope
+                                === 'workspace'
+                                    ? [
+                                        [
+                                            'uuid' =>
+                                                '44444444-4444-4444-8444-444444444444',
 
-            'https://core.example.test/api/me/workspace' =>
-                Http::response(
-                    [
-                        'workspace_uuid' =>
-                            $switchToWorkspaceUuid
-                            ?? $workspaceUuid,
+                                            'key' =>
+                                                'template',
 
-                        'workspace_name' =>
-                            'Workspace B',
-                    ],
-                    200
-                ),
-        ]);
+                                            'name' =>
+                                                'Template',
+                                        ],
+                                    ]
+                                    : [],
+
+                            'runtime_scope' =>
+                                $currentScope,
+
+                            'workspace_uuid' =>
+                                $currentWorkspaceUuid,
+
+                            'entitled' =>
+                                true,
+
+                            'navigation_authoritative' =>
+                                true,
+                        ],
+                        200
+                    );
+                }
+
+                if (
+                    $url
+                    === 'https://core.example.test/api/me/workspace'
+                    && $request->method()
+                        === 'POST'
+                ) {
+                    return Http::response(
+                        [
+                            'workspace_uuid' =>
+                                $switchToWorkspaceUuid,
+
+                            'workspace_name' =>
+                                'Workspace B',
+
+                            'workspace_slug' =>
+                                'workspace-b',
+                        ],
+                        200
+                    );
+                }
+
+                return Http::response(
+                    [],
+                    404
+                );
+            }
+        );
     }
 }

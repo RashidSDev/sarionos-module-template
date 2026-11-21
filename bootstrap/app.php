@@ -5,6 +5,7 @@ use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 
 use App\Http\Middleware\LoadWorkspaceContextFromCore;
+use App\Http\Middleware\ResolveVisibleContextFromCore;
 use App\Http\Middleware\SyncWorkspaceFromCore;
 use App\Http\Middleware\VerifyTokenFromCore;
 
@@ -27,7 +28,10 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
 
         $middleware->alias([
-            'verify.token' => VerifyTokenFromCore::class,
+            'verify.token' => \Sarionos\Ui\Http\Middleware\VerifyTokenFromCore::class,
+            'verify.internal.service' => \Sarionos\Ui\Http\Middleware\VerifyInternalServiceToken::class,
+            'verify.api.bearer' => \Sarionos\Ui\Http\Middleware\VerifyApiBearerFromCore::class,
+            'resolve.visible.context' => ResolveVisibleContextFromCore::class,
             'sync.workspace.from.core' => SyncWorkspaceFromCore::class,
             'load.workspace.context' => LoadWorkspaceContextFromCore::class,
             'ensure.module.enabled' => \App\Http\Middleware\EnsureModuleEnabled::class,
