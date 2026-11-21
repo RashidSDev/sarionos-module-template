@@ -44,7 +44,8 @@
                 button.addEventListener('click', async function () {
                     try {
                         await refresh(true);
-                        notify('Session recovered. Repeat your action.');
+                        notice?.remove();
+                        notice = null;
                     } catch {
                         notify(
                             'Session recovery failed. Sign in from another ' +
@@ -226,27 +227,52 @@
             })();
         };
 
+        const verifyingForms = new WeakSet();
+
         document.addEventListener('submit', function (event) {
             const form = event.target;
 
             if (!(form instanceof HTMLFormElement)) return;
 
             if (!sameOriginMutation(form.action, form.method)) return;
+
+            if (verifyingForms.has(form)) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                return;
+            }
+
             if (Date.now() - verifiedAt < interval) return;
+
+            const submitter = event.submitter;
 
             event.preventDefault();
             event.stopImmediatePropagation();
+            verifyingForms.add(form);
 
             window.dispatchEvent(
                 new CustomEvent("sarionos-global-loading-reset")
             );
 
             refresh().then(
-                () => notify('Session recovered. Submit your form again.'),
                 () => {
+                    verifyingForms.delete(form);
+
+                    if (!form.isConnected) return;
+
+                    if (submitter && submitter.form === form) {
+                        form.requestSubmit(submitter);
+                    } else {
+                        form.requestSubmit();
+                    }
+                },
+                () => {
+                    verifyingForms.delete(form);
+
                     window.dispatchEvent(
                         new CustomEvent("sarionos-global-loading-reset")
                     );
+
                     notify(
                         'Session verification failed. Your form was not ' +
                         'submitted. Check your session before trying again.'
