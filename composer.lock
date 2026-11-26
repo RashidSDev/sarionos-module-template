@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "b811ecad8719042c668e92de7b88ee8a",
+    "content-hash": "f5438d72b0979d24e216b565f93409f2",
     "packages": [
         {
             "name": "brick/math",
@@ -3296,12 +3296,42 @@
             "time": "2025-12-14T04:43:48+00:00"
         },
         {
+            "name": "sarionos/module-support",
+            "version": "dev-main",
+            "dist": {
+                "type": "path",
+                "url": "../../packages/sarionos-module-support",
+                "reference": "fb921338a11a9178501c47a0a0f8b861308d8ad5"
+            },
+            "type": "library",
+            "extra": {
+                "laravel": {
+                    "providers": [
+                        "Sarionos\\ModuleSupport\\ModuleSupportServiceProvider"
+                    ]
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Sarionos\\ModuleSupport\\": "src/"
+                }
+            },
+            "description": "Shared backend support utilities for SarionOS modules",
+            "transport-options": {
+                "symlink": true,
+                "relative": true
+            }
+        },
+        {
             "name": "sarionos/ui",
             "version": "dev-main",
             "dist": {
                 "type": "path",
                 "url": "../../packages/sarionos-ui",
-                "reference": "ef31f0b2bebcf08c275c4612429d61fc16e61259"
+                "reference": "d9273c2a79e74e85f7afdc9a3f7e0c54dbbbe437"
+            },
+            "require": {
+                "sarionos/module-support": "*"
             },
             "type": "library",
             "extra": {
@@ -3316,7 +3346,10 @@
                     "Sarionos\\Ui\\": "src/"
                 }
             },
-            "description": "Shared UI components for SarionOS apps",
+            "license": [
+                "proprietary"
+            ],
+            "description": "Shared UI components for the SarionOS ecosystem",
             "transport-options": {
                 "symlink": true,
                 "relative": true
