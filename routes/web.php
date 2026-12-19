@@ -581,4 +581,51 @@ Route::prefix('{contextKey}')
 
     Route::post('/admin/access-routes/register', [AccessRouteRegistryController::class, 'register'])
         ->name('module.admin.access-routes.register');
+
+    Route::prefix('documentation')
+        ->name('module.documentation.')
+        ->group(function () {
+            Route::get('/', [
+                \App\Http\Controllers\TechnicalDocumentationController::class,
+                'index',
+            ])->name('index');
+
+            Route::post('/folders', [
+                \App\Http\Controllers\DocumentationFolderController::class,
+                'store',
+            ])->name('folders.store');
+
+            Route::patch('/folders/{folder}/rename', [
+                \App\Http\Controllers\DocumentationFolderController::class,
+                'rename',
+            ])->whereUuid('folder')->name('folders.rename');
+
+            Route::patch('/folders/{folder}/move', [
+                \App\Http\Controllers\DocumentationFolderController::class,
+                'move',
+            ])->whereUuid('folder')->name('folders.move');
+
+            Route::delete('/folders/{folder}', [
+                \App\Http\Controllers\DocumentationFolderController::class,
+                'destroy',
+            ])->whereUuid('folder')->name('folders.destroy');
+
+            Route::patch('/placements/{document}', [
+                \App\Http\Controllers\TechnicalDocumentationController::class,
+                'placeDocument',
+            ])->where('document', '[a-z0-9]+(?:-[a-z0-9]+)*')
+                ->name('placements.update');
+
+            Route::get('/{document}/download', [
+                \App\Http\Controllers\TechnicalDocumentationController::class,
+                'download',
+            ])->where('document', '[a-z0-9]+(?:-[a-z0-9]+)*')
+                ->name('download');
+
+            Route::get('/{document}', [
+                \App\Http\Controllers\TechnicalDocumentationController::class,
+                'show',
+            ])->where('document', '[a-z0-9]+(?:-[a-z0-9]+)*')
+                ->name('show');
+        });
 });
